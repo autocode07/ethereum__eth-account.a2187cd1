@@ -93,7 +93,7 @@ class SignedAuthorization(HashableRLP):
     )
 
 
-class SetCodeTransaction(_TypedTransactionImplementation):
+class SetCodeTransaction():
     """
     Represents a set code transaction as per EIP-7702.
     """
