@@ -202,21 +202,18 @@ class DynamicFeeTransaction(_TypedTransactionImplementation):
         ``keccak256(0x02 || rlp([chainId, nonce, maxPriorityFeePerGas,
         maxFeePerGas, gasLimit, to, value, data, accessList]))``
         """
-        # Remove signature fields.
-        transaction_without_signature_fields = dissoc(self.dictionary, "v", "r", "s")
-        # RPC-structured transaction to rlp-structured transaction
-        rlp_structured_txn_without_sig_fields = transaction_rpc_to_rlp_structure(
-            transaction_without_signature_fields
-        )
+        # Convert transaction dictionary to RLP structure format
+        rlp_structured_dict = transaction_rpc_to_rlp_structure(self.dictionary)
+    
+        # Create unsigned transaction serializer instance and encode to RLP
         rlp_serializer = self.__class__._unsigned_transaction_serializer
-        hash = pipe(
-            rlp_serializer.from_dict(rlp_structured_txn_without_sig_fields),  # type: ignore  # noqa: E501
-            lambda val: rlp.encode(val),  # rlp([...])
-            lambda val: bytes([self.__class__.transaction_type])
-            + val,  # (0x02 || rlp([...]))
-            keccak,  # keccak256(0x02 || rlp([...]))
+        unsigned_payload = rlp.encode(
+            rlp_serializer.from_dict(rlp_structured_dict)
         )
-        return cast(bytes, hash)
+    
+        # Prepend transaction type (0x02) and hash
+        typed_transaction = bytes([self.__class__.transaction_type]) + unsigned_payload
+        return keccak(typed_transaction)
 
     def payload(self) -> bytes:
         """
