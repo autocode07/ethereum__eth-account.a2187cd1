@@ -152,37 +152,78 @@ class BlobTransaction(_TypedTransactionImplementation):
                 )
 
     @classmethod
-    def assert_valid_fields(
-        cls,
-        dictionary: Dict[str, Any],
-        has_blobs: bool = False,
-    ) -> None:
-        transaction_valid_values = merge(
-            LEGACY_TRANSACTION_VALID_VALUES,
-            {
-                "type": is_int_or_prefixed_hexstr,
-                "maxPriorityFeePerGas": is_int_or_prefixed_hexstr,
-                "maxFeePerGas": is_int_or_prefixed_hexstr,
-                "accessList": is_rpc_structured_access_list,
-                "maxFeePerBlobGas": is_int_or_prefixed_hexstr,
-            },
-        )
-        if not has_blobs:
-            transaction_valid_values[
-                "blobVersionedHashes"
-            ] = is_sequence_of_bytes_or_hexstr(item_bytes_size=32, can_be_empty=False)
-
-        if "v" in dictionary and dictionary["v"] == 0:
-            dictionary["v"] = "0x0"
-        valid_fields = apply_formatters_to_dict(
-            transaction_valid_values,
-            dictionary,
-        )  # type: Dict[str, Any]
-        if not all(valid_fields.values()):
-            invalid = {
-                key: dictionary[key] for key, valid in valid_fields.items() if not valid
-            }
-            raise TypeError(f"Transaction had invalid fields: {repr(invalid)}")
+    def assert_valid_fields(cls, dictionary: Dict[str, Any], has_blobs: bool=False
+        ) ->None:
+        """TODO: Implement this function"""
+        # Check that required fields are present
+        required_fields = {field_name for field_name, _ in cls.unsigned_transaction_fields}
+    
+        # For signed transactions, signature fields are also required
+        if any(key in dictionary for key in ['v', 'r', 's']):
+            # If any signature field is present, all must be present
+            signature_field_names = {field_name for field_name, _ in cls.signature_fields}
+            if not all(key in dictionary for key in signature_field_names):
+                raise ValidationError("All signature fields (v, r, s) must be present if any are provided")
+            required_fields.update(signature_field_names)
+    
+        # Validate standard transaction fields using existing validation
+        legacy_fields = {k: v for k, v in dictionary.items() 
+                        if k in LEGACY_TRANSACTION_VALID_VALUES}
+        for field, value in legacy_fields.items():
+            valid_values = LEGACY_TRANSACTION_VALID_VALUES[field]
+            if not any(validator(value) for validator in valid_values):
+                raise ValidationError(f"Invalid value for field '{field}': {value}")
+    
+        # Validate blob-specific fields
+        if 'maxFeePerBlobGas' in dictionary:
+            if not is_int_or_prefixed_hexstr(dictionary['maxFeePerBlobGas']):
+                raise ValidationError("maxFeePerBlobGas must be an integer or prefixed hex string")
+    
+        if 'blobVersionedHashes' in dictionary:
+            blob_hashes = dictionary['blobVersionedHashes']
+            if not isinstance(blob_hashes, (list, tuple)):
+                raise ValidationError("blobVersionedHashes must be a list or tuple")
+        
+            if not is_sequence_of_bytes_or_hexstr(blob_hashes):
+                raise ValidationError("blobVersionedHashes must be a sequence of bytes or hex strings")
+        
+            # Each hash should be 32 bytes
+            for i, hash_val in enumerate(blob_hashes):
+                if isinstance(hash_val, str):
+                    if not hash_val.startswith('0x') or len(hash_val) != 66:  # 0x + 64 hex chars = 32 bytes
+                        raise ValidationError(f"blobVersionedHashes[{i}] must be 32 bytes (64 hex characters)")
+                elif isinstance(hash_val, (bytes, HexBytes)):
+                    if len(hash_val) != 32:
+                        raise ValidationError(f"blobVersionedHashes[{i}] must be 32 bytes")
+    
+        # Validate access list if present
+        if 'accessList' in dictionary:
+            if not is_rpc_structured_access_list(dictionary['accessList']):
+                raise ValidationError("accessList must be properly formatted")
+    
+        # Validate numeric fields
+        numeric_fields = ['chainId', 'nonce', 'maxPriorityFeePerGas', 'maxFeePerGas', 'gas', 'value']
+        for field in numeric_fields:
+            if field in dictionary:
+                if not is_int_or_prefixed_hexstr(dictionary[field]):
+                    raise ValidationError(f"{field} must be an integer or prefixed hex string")
+    
+        # Validate 'to' field if present
+        if 'to' in dictionary and dictionary['to'] is not None and dictionary['to'] != '':
+            to_addr = dictionary['to']
+            if isinstance(to_addr, str):
+                if not (to_addr.startswith('0x') and len(to_addr) == 42):  # 0x + 40 hex chars = 20 bytes
+                    raise ValidationError("'to' address must be 20 bytes (40 hex characters)")
+            elif isinstance(to_addr, (bytes, HexBytes)):
+                if len(to_addr) != 20:
+                    raise ValidationError("'to' address must be 20 bytes")
+    
+        # Validate 'data' field if present
+        if 'data' in dictionary:
+            data = dictionary['data']
+            if not (isinstance(data, (bytes, HexBytes, str)) and 
+                    (isinstance(data, str) and data.startswith('0x') or isinstance(data, (bytes, HexBytes)))):
+                raise ValidationError("'data' must be bytes or hex string")
 
     @classmethod
     def from_dict(
