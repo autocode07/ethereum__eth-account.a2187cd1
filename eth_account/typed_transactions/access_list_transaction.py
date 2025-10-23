@@ -177,26 +177,35 @@ class AccessListTransaction(_TypedTransactionImplementation):
         )
 
     @classmethod
-    def from_bytes(cls, encoded_transaction: HexBytes) -> "AccessListTransaction":
+    @classmethod
+    def from_bytes(cls, encoded_transaction: HexBytes) -> 'AccessListTransaction':
         """Builds an AccessListTransaction from a signed encoded transaction."""
-        if not isinstance(encoded_transaction, HexBytes):
-            raise TypeError(f"expected Hexbytes, got type: {type(encoded_transaction)}")
-        if not (
-            len(encoded_transaction) > 0
-            and encoded_transaction[0] == cls.transaction_type
-        ):
-            raise ValueError("unexpected input")
-        # Format is (0x01 || TransactionPayload)
-        # We strip the prefix, and RLP unmarshal the payload into our
-        # signed transaction serializer.
-        transaction_payload = encoded_transaction[1:]
-        rlp_serializer = cls._signed_transaction_serializer
-        dictionary = rlp_serializer.from_bytes(  # type: ignore
-            transaction_payload
-        ).as_dict()
-        rpc_structured_dict = transaction_rlp_to_rpc_structure(dictionary)
+        if len(encoded_transaction) == 0:
+            raise ValueError("encoded_transaction cannot be empty")
+    
+        # Extract transaction type from first byte
+        transaction_type = encoded_transaction[0]
+        if transaction_type != cls.transaction_type:
+            raise ValueError(
+                f"expected transaction type {cls.transaction_type}, "
+                f"got {transaction_type}"
+            )
+    
+        # RLP decode the remaining bytes
+        try:
+            rlp_payload = encoded_transaction[1:]
+            rlp_decoded = rlp.decode(rlp_payload, cls._signed_transaction_serializer)
+        except Exception as e:
+            raise ValueError(f"failed to decode transaction: {e}")
+    
+        # Convert RLP structure to RPC structure
+        rlp_dict = rlp_decoded.as_dict()
+        rpc_structured_dict = transaction_rlp_to_rpc_structure(rlp_dict)
+    
+        # Add the transaction type back
         rpc_structured_dict["type"] = cls.transaction_type
-        return cls.from_dict(rpc_structured_dict)
+    
+        return cls(dictionary=rpc_structured_dict)
 
     def as_dict(self) -> Dict[str, Any]:
         """Returns this transaction as a dictionary."""
